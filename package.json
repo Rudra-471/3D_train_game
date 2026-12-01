@@ -8,7 +8,8 @@
     "verify": "node tools/verify.js",
     "build": "esbuild src/game.js --bundle --minify --format=iife --outfile=dist/game.js",
     "playtest": "node tools/playtest.js",
-    "crosscheck": "node tools/crosscheck.js"
+    "crosscheck": "node tools/crosscheck.js",
+    "build:web": "node tools/build-web.js"
   },
   "keywords": [],
   "author": "",
