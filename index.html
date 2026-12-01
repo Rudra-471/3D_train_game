@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#5bb8a6">
+<title>One-Line Railway</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<!-- loaded without blocking: the game still works offline with system fonts -->
+<link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=Nunito:wght@500;600;700;800&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
+<link rel="stylesheet" href="style.css">
+</head>
+<body class="is-intro">
+<canvas id="scene" aria-label="3D railway puzzle board"></canvas>
+
+<!-- ───────────── Intro ───────────── -->
+<section id="intro" aria-label="Title screen">
+  <div class="intro-panel">
+    <div class="intro-badge"><span class="dot"></span>A 3D route puzzle · 15 lines</div>
+    <h1 class="intro-title" aria-label="One-Line Railway"><span class="w">One-Line</span><span class="w accent">Railway</span></h1>
+    <p class="intro-sub">Lay one continuous line of track from START to the STATION. Pick up every coin on the way and never visit a dot twice.</p>
+    <ol class="intro-steps">
+      <li><span class="ic"><svg viewBox="0 0 24 24"><circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="12" r="2.5"/><path d="M8.5 12h7"/></svg></span><b>Tap dots</b><small>to lay track</small></li>
+      <li><span class="ic coin"><svg viewBox="0 0 24 24"><path d="M12 5.5l2 4.1 4.5.6-3.3 3.1.8 4.5-4-2.1-4 2.1.8-4.5-3.3-3.1 4.5-.6z"/></svg></span><b>Collect</b><small>every coin</small></li>
+      <li><span class="ic"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M6.5 6.5l11 11"/></svg></span><b>Never</b><small>reuse a dot</small></li>
+    </ol>
+    <div class="intro-actions">
+      <button id="btnPlay" class="btn-play"><span class="shine"></span><svg viewBox="0 0 24 24"><path d="M8 5.5v13l10.5-6.5z"/></svg><span id="playLabel">Play</span></button>
+      <button id="btnIntroLevels" class="btn-soft">Choose a line</button>
+    </div>
+    <div class="intro-progress"><div class="track"><div class="fill" id="introFill"></div></div><span id="introProgress">0 of 15 lines complete</span></div>
+  </div>
+  <div class="intro-corner">
+    <button class="toggle" data-toggle="music" aria-label="Music on/off" title="Music"><svg viewBox="0 0 24 24"><path d="M9 18V6l11-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="17.5" cy="16" r="2.5"/><path class="slash" d="M3 3l18 18"/></svg></button>
+    <button class="toggle" data-toggle="sfx" aria-label="Sound effects on/off" title="Sound effects"><svg viewBox="0 0 24 24"><path d="M11 5L6 9H3v6h3l5 4z"/><path class="wave" d="M15.5 8.5a5 5 0 010 7M18.5 5.5a9 9 0 010 13"/><path class="slash" d="M16 9l6 6M22 9l-6 6"/></svg></button>
+  </div>
+  <div class="intro-hint">Press <kbd>Enter</kbd> to start</div>
+</section>
+
+<!-- ───────────── In-game HUD ───────────── -->
+<header class="hud-top">
+  <div class="title-block glass">
+    <div class="eyebrow"><span class="bar"></span><span>ONE-LINE RAILWAY</span><span class="puzzle-no" id="puzzleNo">PUZZLE 01</span></div>
+    <h1 id="levelName">Apple Orchard Line</h1>
+    <p class="goal" id="goal">Go from START to STATION and collect all four coins.</p>
+    <p class="rules">Stay on the rails. Keep one continuous line. Never cross it or visit a dot twice.</p>
+  </div>
+  <div class="coin-panel glass" aria-live="polite">
+    <div class="coin-label">Coins <b><span id="coinGot">0</span><i>/</i><span id="coinTotal">4</span></b></div>
+    <div class="coin-slots" id="coinSlots"></div>
+    <div class="meta-row">
+      <div class="difficulty"><span class="bars" id="diffBars"><i></i><i></i><i></i></span><span id="diffText">EASY</span><span class="of" id="diffOf">1 of 5</span></div>
+      <div class="timer" title="Time on this level"><svg viewBox="0 0 24 24"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2M10 2h4"/></svg><span id="timer">0:00</span></div>
+    </div>
+  </div>
+</header>
+
+<div class="toast" id="toast" role="status"></div>
+
+<nav class="toolbar glass" aria-label="Game controls">
+  <button id="btnHome" class="icon" title="Title screen" aria-label="Title screen"><svg viewBox="0 0 24 24"><path d="M3 11l9-7 9 7"/><path d="M5 10v10h14V10"/><path d="M10 20v-6h4v6"/></svg></button>
+  <span class="sep"></span>
+  <button id="btnPrev" class="icon" title="Previous level (P)" aria-label="Previous level"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
+  <button id="btnUndo" title="Undo last step (Z)"><svg viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 010 12h-3"/></svg><span>Undo</span></button>
+  <button id="btnReset" title="Reset route (R)"><svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 109-9 9.7 9.7 0 00-6.7 2.8L3 8"/><path d="M3 3v5h5"/></svg><span>Reset</span></button>
+  <button id="btnHint" title="Show the next correct dot (H)"><svg viewBox="0 0 24 24"><path d="M9 18h6M10 22h4"/><path d="M12 2a7 7 0 00-4 12.7V17h8v-2.3A7 7 0 0012 2z"/></svg><span>Hint</span></button>
+  <button id="btnLevels" title="All levels (L)"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg><span>Levels</span></button>
+  <button id="btnNext" class="icon" title="Next level (N)" aria-label="Next level"><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></button>
+  <span class="sep"></span>
+  <button class="icon toggle" data-toggle="music" title="Music (M)" aria-label="Music on/off"><svg viewBox="0 0 24 24"><path d="M9 18V6l11-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="17.5" cy="16" r="2.5"/><path class="slash" d="M3 3l18 18"/></svg></button>
+  <button class="icon toggle" data-toggle="sfx" title="Sound effects (S)" aria-label="Sound effects on/off"><svg viewBox="0 0 24 24"><path d="M11 5L6 9H3v6h3l5 4z"/><path class="wave" d="M15.5 8.5a5 5 0 010 7M18.5 5.5a9 9 0 010 13"/><path class="slash" d="M16 9l6 6M22 9l-6 6"/></svg></button>
+</nav>
+
+<!-- camera controls: zoom, follow the train, reset -->
+<div class="view-ctrl glass" aria-label="View controls">
+  <button id="btnZoomIn" title="Zoom in (+ or mouse wheel)" aria-label="Zoom in"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
+  <button id="btnZoomOut" title="Zoom out (−)" aria-label="Zoom out"><svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button>
+  <span class="sep"></span>
+  <button id="btnRotL" title="Rotate left (Q / ←) · or drag empty space" aria-label="Rotate board left"><svg viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 2.4-5.7"/><path d="M4 4v4h4"/></svg></button>
+  <button id="btnRotR" title="Rotate right (E / →)" aria-label="Rotate board right"><svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.4-5.7"/><path d="M20 4v4h-4"/></svg></button>
+  <button id="btnTopDown" title="Top-down view (T) · tilt with ↑ ↓" aria-label="Toggle top-down view"><svg viewBox="0 0 24 24"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5"/></svg></button>
+  <span class="sep"></span>
+  <button id="btnFollow" title="Follow the train (F)" aria-label="Follow the train" aria-pressed="false"><svg viewBox="0 0 24 24"><rect x="5" y="4" width="14" height="12" rx="3"/><path d="M5 11h14M8 20l2-4M16 20l-2-4"/><circle cx="9" cy="13.5" r=".6"/><circle cx="15" cy="13.5" r=".6"/></svg></button>
+  <button id="btnResetView" title="Fit board to screen (0)" aria-label="Fit board to screen"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
+</div>
+
+<!-- level banner shown as each board flies in -->
+<div id="levelCard" aria-hidden="true">
+  <div class="lc-num" id="lcNum">PUZZLE 01</div>
+  <div class="lc-name" id="lcName">Apple Orchard Line</div>
+  <div class="lc-meta" id="lcMeta">EASY · 4 coins</div>
+</div>
+
+<div id="flyLayer" aria-hidden="true"></div>
+<div id="iris" aria-hidden="true"></div>
+
+<!-- ───────────── Win ───────────── -->
+<div class="modal" id="winModal" hidden>
+  <div class="card win">
+    <div class="rays"></div>
+    <div class="win-badge"><svg viewBox="0 0 24 24"><path d="M5 13l4 4L19 7"/></svg></div>
+    <h2 id="winTitle">Station reached!</h2>
+    <p id="winText">Every coin collected.</p>
+    <div class="win-coins" id="winCoins"></div>
+    <div class="win-stats">
+      <div><small>Time</small><b id="statTime">0:00</b></div>
+      <div><small>Dots</small><b id="statDots">0</b></div>
+      <div><small>Hints</small><b id="statHints">0</b></div>
+    </div>
+    <div class="best-chip" id="bestChip" hidden>New best time!</div>
+    <div class="actions">
+      <button id="btnReplay" class="btn-soft">Replay</button>
+      <button id="btnWinNext" class="btn-primary">Next level</button>
+    </div>
+  </div>
+</div>
+
+<!-- ───────────── Level picker ───────────── -->
+<div class="modal" id="levelModal" hidden>
+  <div class="card levels">
+    <div class="levels-head">
+      <div>
+        <h2>Choose a line</h2>
+        <div class="overall"><div class="track"><div class="fill" id="overallFill"></div></div><span id="overallText"></span></div>
+      </div>
+      <button id="btnCloseLevels" class="close" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    </div>
+    <div id="levelGrid"></div>
+  </div>
+</div>
+
+<script src="dist/game.js"></script>
+</body>
+</html>

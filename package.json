@@ -1,0 +1,25 @@
+{
+  "name": "3d_train_game",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1",
+    "verify": "node tools/verify.js",
+    "build": "esbuild src/game.js --bundle --minify --format=iife --outfile=dist/game.js",
+    "playtest": "node tools/playtest.js",
+    "crosscheck": "node tools/crosscheck.js"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "module",
+  "devDependencies": {
+    "esbuild": "^0.28.2",
+    "puppeteer-core": "^25.19.0",
+    "three": "^0.187.0"
+  },
+  "dependencies": {
+    "gsap": "^3.15.1"
+  }
+}
