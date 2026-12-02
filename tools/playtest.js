@@ -170,7 +170,9 @@ const orbitOk = Math.abs(orb.yaw) > 0.3 && orb.elev > orb.base && Math.abs(yaw2 
 console.log(`${orbitOk ? 'PASS' : 'FAIL'} orbit: drag yaw ${orb.yaw.toFixed(2)} tilt ${orb.elev.toFixed(2)}, rotate btn, top-down ${top.toFixed(2)}, click while rotated -> ${rotClick} dots, reset yaw ${back.yaw.toFixed(2)}`);
 if (!orbitOk) failed++;
 
-// Clicking the train / a tree reacts
+// Clicking the train / a tree reacts (wait until the train has stopped rolling)
+await page.waitForFunction(() => Math.abs(__railway.motion.target - __railway.motion.s) < 1e-3, { timeout: 30000 }).catch(() => {});
+await sleep(300);
 const tp = await page.evaluate(() => __railway.screenOf(__railway.world.loco.body));
 await page.mouse.click(tp.x, tp.y); await sleep(300);
 const p1 = await page.evaluate(() => __railway.state.lastProp);
@@ -187,6 +189,100 @@ await snap('levels');
 const cards = await page.$$eval('.lvl', els => els.length);
 console.log(`${cards === 15 ? 'PASS' : 'FAIL'} level picker lists ${cards} levels`);
 if (cards !== 15) failed++;
+
+// Park ring: tapping a car, a cyclist and a runner makes them react
+await page.keyboard.press('Escape'); await sleep(400);
+await page.evaluate(() => __railway.loadLevel(0));
+await page.evaluate(() => { __railway.rig.zoomGoal = 1.5; });
+await sleep(1500);
+await snap('park');
+const parkKinds = [];
+for (const kind of ['car', 'cyclist', 'runner']) {
+  // pick the mover of that kind that is nearest the screen centre right now
+  const pos = await page.evaluate(kind => {
+    const W = __railway.world;
+    const objs = [...W.props.entries()].filter(([, k]) => k === kind).map(([o]) => o);
+    const pts = objs.map(o => __railway.screenOf(o)).filter(p => p.x > 60 && p.x < innerWidth - 60 && p.y > 200 && p.y < innerHeight - 120);
+    pts.sort((a, b) => Math.hypot(a.x - innerWidth / 2, a.y - innerHeight / 2) - Math.hypot(b.x - innerWidth / 2, b.y - innerHeight / 2));
+    return pts[0] || null;
+  }, kind);
+  if (!pos) { parkKinds.push('offscreen'); continue; }
+  await page.evaluate(() => { __railway.state.lastProp = null; });
+  await page.mouse.click(pos.x, pos.y - 6); await sleep(250);
+  parkKinds.push(await page.evaluate(() => __railway.state.lastProp));
+}
+const parkOk = parkKinds.join() === 'car,cyclist,runner';
+console.log(`${parkOk ? 'PASS' : 'FAIL'} park ring: tapped ${parkKinds.join(', ')}`);
+if (!parkOk) failed++;
+
+// ── Coin Target mode ──
+await page.evaluate(() => __railway.setGameMode('target'));
+for (let i = 0; i < 15; i++) {
+  await page.evaluate(i => __railway.loadLevel(i), i);
+  await sleep(150);
+  if (i === 2) await snap('target03-start');
+  const sol = await page.evaluate(() => __railway.solution());
+  for (const v of sol.slice(1)) { await page.evaluate(v => __railway.tapNode(v, false), v); await sleep(40); }
+  if (i === 2) { await sleep(2500); await snap('target03-midway'); }
+  await page.waitForFunction(() => __railway.state.won && !document.getElementById('winModal').hidden, { timeout: 60000 }).catch(() => {});
+  await page.waitForFunction(() => document.getElementById('tGot').textContent === document.getElementById('tTarget').textContent, { timeout: 20000 }).catch(() => {});
+  await sleep(500);
+  const r = await page.evaluate(() => ({
+    won: __railway.state.won, exact: __railway.state.exactShown, name: __railway.world.L.name,
+    got: document.getElementById('tGot').textContent, target: document.getElementById('tTarget').textContent,
+    panel: document.getElementById('targetPanel').className, text: document.getElementById('winText').textContent,
+  }));
+  const ok = r.won && r.exact && r.got === r.target && /exact/.test(r.panel);
+  if (!ok) failed++;
+  console.log(`${ok ? 'PASS' : 'FAIL'} T${String(i + 1).padStart(2)} ${r.name.padEnd(22)} target ${r.target.padStart(2)} collected ${r.got.padStart(2)}  "${r.text}"`);
+  if (i === 0) await snap('target01-won');
+}
+
+// a route that reaches the station with the wrong total must not win
+async function tryRoute(level, pick) {
+  await page.evaluate(i => __railway.loadLevel(i), level);
+  await sleep(150);
+  const info = await page.evaluate(pick => {
+    const L = __railway.world.L, val = new Map();
+    L.coins.forEach(c => val.set(c.edge, (val.get(c.edge) || 0) + c.value));
+    const vis = new Set([L.start]), routes = [];
+    (function dfs(path, sum) {
+      const u = path[path.length - 1];
+      if (u === L.station) { routes.push({ path: path.slice(), sum }); return; }
+      for (const { to, edge } of L.adj[u]) if (!vis.has(to)) { vis.add(to); path.push(to); dfs(path, sum + (val.get(edge) || 0)); path.pop(); vis.delete(to); }
+    })([L.start], 0);
+    const r = routes.find(x => pick === 'under' ? x.sum < L.target : x.sum > L.target);
+    if (!r) return null;
+    r.path.slice(1).forEach(v => __railway.tapNode(v, false));
+    return { sum: r.sum, target: L.target };
+  }, pick);
+  if (!info) return { info, won: false, toast: 'no such route' };
+  await page.waitForFunction(() => __railway.state.arrivedNotice, { timeout: 90000 }).catch(() => {});
+  await sleep(400);
+  return { info, ...(await page.evaluate(() => ({ won: __railway.state.won, toast: document.getElementById('toast').textContent }))) };
+}
+const under = await tryRoute(1, 'under');
+const underOk = under.info && !under.won && /short/.test(under.toast);
+console.log(`${underOk ? 'PASS' : 'FAIL'} too little (${under.info?.sum} of ${under.info?.target}) is not a win -> "${under.toast}"`);
+if (!underOk) failed++;
+await snap('target-under');
+const over = await tryRoute(5, 'over');
+const overOk = over.info && !over.won && /over/.test(over.toast) && await page.evaluate(() => /over/.test(document.getElementById('targetPanel').className) || __railway.state.overShown);
+console.log(`${overOk ? 'PASS' : 'FAIL'} too much (${over.info?.sum} of ${over.info?.target}) is not a win -> "${over.toast}"`);
+if (!overOk) failed++;
+await snap('target-over');
+
+// picker can browse both modes
+await page.click('#btnLevels'); await sleep(500);
+const tCards = await page.$$eval('.lvl .meta', els => els.filter(e => /Target \d+/.test(e.textContent)).length);
+await page.click('#levelsMode button[data-mode="classic"]'); await sleep(400);
+const cCards = await page.$$eval('.lvl .meta', els => els.filter(e => /\d+ coins/.test(e.textContent)).length);
+await snap('levels-classic');
+await page.click('#levelsMode button[data-mode="target"]'); await sleep(400);
+await snap('levels-target');
+const pickOk = tCards === 15 && cCards === 15;
+console.log(`${pickOk ? 'PASS' : 'FAIL'} picker: ${tCards} coin-target cards, ${cCards} classic cards`);
+if (!pickOk) failed++;
 
 // Mobile layout
 await page.keyboard.press('Escape');

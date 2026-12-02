@@ -227,6 +227,36 @@ export class AudioEngine {
     const t = this.now;
     for (let k = 0; k < 5; k++) this._osc({ t: t + k * 0.045, f: 1800 + Math.random() * 900, dur: 0.05, gain: 0.03, type: 'triangle' });
   }
+  honk() {                // toy car horn: two detuned squares, beep-beep
+    if (!this._can()) return;
+    const t = this.now;
+    for (const dt of [0, 0.2]) {
+      this._osc({ t: t + dt, f: 415, dur: 0.15, gain: 0.035, type: 'square', attack: 0.01 });
+      this._osc({ t: t + dt, f: 523, dur: 0.15, gain: 0.03, type: 'square', attack: 0.01 });
+    }
+  }
+  ring() {                // bicycle bell: bright ding-ding
+    if (!this._can()) return;
+    const t = this.now;
+    this._bell(2350, t, 0.05, 0.5);
+    this._bell(2350, t + 0.16, 0.05, 0.7);
+  }
+  hup() {                 // a runner's happy hop
+    if (!this._can()) return;
+    this._osc({ f: 520, glide: 900, dur: 0.14, gain: 0.07, type: 'triangle' });
+    this._noise({ t: this.now + 0.18, dur: 0.06, gain: 0.04, type: 'lowpass', f: 500 });
+  }
+  exact() {               // coin target hit exactly: rising sparkle chord
+    if (!this._can()) return;
+    const t = this.now;
+    [72, 76, 79, 84, 88].forEach((m, i) => this._bell(mtof(m), t + i * 0.06, 0.06, 0.9));
+  }
+  over() {                // went past the coin target
+    if (!this._can()) return;
+    const t = this.now;
+    this._osc({ t, f: 330, glide: 220, dur: 0.3, gain: 0.08, type: 'sawtooth', verb: 0.2 });
+    this._osc({ t, f: 332, glide: 222, dur: 0.3, gain: 0.05, type: 'square' });
+  }
   star(i) {               // win screen: each star lands with a higher note
     if (!this._can()) return;
     this._bell(mtof(76 + PENTA[i % 5] + 12 * Math.floor(i / 5)), this.now, 0.07, 0.7);

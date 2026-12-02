@@ -6,17 +6,23 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { LEVEL_DEFS } from './levels.js';
-import { buildLevel, solve } from './core.js';
+import { buildLevel, solve, solveTarget } from './core.js';
 import * as M from './models.js';
 import { AudioEngine } from './audio.js';
 import { createIntro } from './intro.js';
+import { buildPark } from './lanes.js';
 
 const { V2 } = M;
 
 // ─────────────────────────────────────────────────────────────────────
 // Data
 // ─────────────────────────────────────────────────────────────────────
-const LEVELS = LEVEL_DEFS.map((d, i) => buildLevel(d, i));
+// Two ways to play the same 15 boards: collect every coin, or hit an exact coin total.
+const LEVEL_SETS = {
+  classic: LEVEL_DEFS.map((d, i) => buildLevel(d, i, 'classic')),
+  target: LEVEL_DEFS.map((d, i) => buildLevel(d, i, 'target')),
+};
+let LEVELS = LEVEL_SETS.classic;
 const PX = 100;          // reference pixels per world unit
 const PRE = 1.7;         // siding behind START where the train waits
 const CAR_GAP = 0.98;    // locomotive ↔ wagon spacing
@@ -344,11 +350,11 @@ function buildWorld(L) {
 
   // coins
   const coins = L.coins.map((c, k) => {
-    const built = M.buildCoin();
+    const built = M.buildCoin(L.mode === 'target' ? c.value : 0);
     const p = toW(c.x, c.y);
     built.glow.position.set(p.x, 0.09, p.y);
     world.add(built.group, built.glow);
-    return { ...built, home: new THREE.Vector3(p.x, 0.82, p.y), edge: c.edge, t: c.t, collected: false, landed: false, flyId: 0, anim: 1, phase: k * 0.9, appear: 1, drop: 0, sAt: null, spin: 0 };
+    return { ...built, value: c.value, home: new THREE.Vector3(p.x, 0.82, p.y), edge: c.edge, t: c.t, collected: false, landed: false, flyId: 0, anim: 1, phase: k * 0.9, appear: 1, drop: 0, sAt: null, spin: 0 };
   });
 
   // scenery avoids tracks, coins and the station
@@ -389,8 +395,13 @@ function buildWorld(L) {
   decor.forEach(d => props.set(d, 'decor'));
   coins.forEach((c, k) => props.set(c.group, 'coin:' + k));
 
+  // park ring around the board: running track, bike path and road with traffic
+  const park = buildPark({ w: bw, d: bd, cx: bcx, cz: bcz }, theme, L.index * 31 + 5);
+  world.add(park.group);
+  park.props.forEach(([o, kind]) => props.set(o, kind));
+
   return {
-    L, theme, edgePts, edgeLen, nodeW, preEnd, dots, coins, loco, wagon, house, labels: [stLabel, startLabel], decor, tracks, props,
+    L, theme, edgePts, edgeLen, nodeW, preEnd, dots, coins, loco, wagon, house, labels: [stLabel, startLabel], decor, tracks, props, park,
     routeMeshes: new Map(), steps: [],
     bounds: { w: bw + 0.1, d: bd + 0.1, cx: bcx, cz: bcz },
     routeMat: M.mat(ROUTE_COLOR, { emissive: ROUTE_COLOR, emissiveIntensity: 0.45, roughness: 0.4 }),
@@ -454,12 +465,26 @@ const store = {
 };
 const progress = Object.assign({ done: {}, best: {}, level: 0, music: true, sfx: true }, store.load());
 progress.best = progress.best || {};
+let gameMode = progress.gameMode === 'target' ? 'target' : 'classic';
+LEVELS = LEVEL_SETS[gameMode];
+/** Progress keys: classic levels use "0".."14", coin-target levels "t0".."t14". */
+const pkey = i => (gameMode === 'target' ? 't' : '') + i;
+const isDone = i => !!progress.done[pkey(i)];
+const solvedCount = () => LEVELS.filter(L => isDone(L.index)).length;
+const resumeLevel = () => (gameMode === 'target' ? progress.tlevel : progress.level) || 0;
+function setGameMode(m) {
+  gameMode = m === 'target' ? 'target' : 'classic';
+  LEVELS = LEVEL_SETS[gameMode];
+  progress.gameMode = gameMode; store.save(progress);
+  syncModeUi();
+}
 audio.sfxOn = progress.sfx !== false;
 audio.musicOn = progress.music !== false;
 
 const state = {
   mode: 'intro', busy: false, level: 0, route: [], won: false, solution: null,
   hints: 0, hintNode: -1, arrivedNotice: false, hoverNode: -1, startedAt: 0, elapsed: 0,
+  value: 0, exactShown: false, overShown: false,
 };
 const motion = { route: [], poly: null, s: PRE, target: PRE, pending: null, prevS: PRE, scripted: false };
 let coinS = [];
@@ -472,11 +497,13 @@ function loadLevel(i) {
   rig.zoom = rig.zoomGoal = 1; rig.pan.set(0, 0, 0); rig.panGoal.set(0, 0, 0); rig.follow = false;
   $('btnFollow').setAttribute('aria-pressed', 'false');
   state.level = i;
-  progress.level = i; store.save(progress);
+  if (gameMode === 'target') progress.tlevel = i; else progress.level = i;
+  store.save(progress);
   const L = LEVELS[i];
+  document.body.classList.toggle('mode-target', L.mode === 'target');
   W = buildWorld(L);
-  state.solution = solve(L).paths[0];
-  Object.assign(state, { won: false, hints: 0, hintNode: -1, hoverNode: -1, arrivedNotice: false, startedAt: performance.now(), elapsed: 0 });
+  state.solution = (L.mode === 'target' ? solveTarget(L) : solve(L)).paths[0];
+  Object.assign(state, { won: false, hints: 0, hintNode: -1, hoverNode: -1, arrivedNotice: false, startedAt: performance.now(), elapsed: 0, value: 0, exactShown: false, overShown: false });
   state.route = [L.start];
   motion.route = [L.start];
   motion.poly = routePoly(motion.route);
@@ -717,7 +744,7 @@ function fitCamera(resetOrientation = false) {
   camera.setViewOffset(w, h, -dx * w / 2, dy * h / 2, w, h);
   camera.updateProjectionMatrix();
   rig.target.copy(target); rig.dist = hi;
-  const ext = Math.max(bw, bd) * 0.62 + 2;
+  const ext = Math.max(bw, bd) * 0.62 + 2 + (W.park ? W.park.extent : 0);
   Object.assign(sun.shadow.camera, { left: -ext, right: ext, top: ext, bottom: -ext });
   sun.position.set(target.x - 7, 16, target.z + 9);
   sun.target.position.copy(target);
@@ -811,12 +838,22 @@ function interactProp({ obj, kind }) {
     gsap.fromTo(obj.rotation, { z: 0.3 }, { z: 0, duration: 1.1, ease: 'elastic.out(1.2, 0.22)' });
     gsap.fromTo(obj.scale, { x: s * 1.15, y: s * 0.8, z: s * 1.15 }, { x: s, y: s, z: s, duration: 0.9, ease: 'elastic.out(1, 0.3)' });
     burst(obj.getWorldPosition(new THREE.Vector3()).setY(0.7), ['#5fbf7f', '#8fd9a0', '#3f8f5f'], 8, 1.1, 0.7, 1.6);
+  } else if (kind === 'car' || kind === 'cyclist' || kind === 'runner') {
+    W.park.poke(obj, gsap);
+    if (kind === 'car') audio.honk();
+    else if (kind === 'cyclist') audio.ring();
+    else audio.hup();
   } else if (kind.startsWith('coin')) {
     const c = W.coins[+kind.split(':')[1]];
     if (c.collected) return;
     audio.star(2);
     gsap.to(c, { spin: c.spin + Math.PI * 4, duration: 1, ease: 'power3.out' });
-    if (!coinTipShown) { coinTipShown = true; toast('Coins are collected when the train rides over their track. Plan a route through this one!'); }
+    if (!coinTipShown) {
+      coinTipShown = true;
+      toast(W.L.mode === 'target'
+        ? `This coin is worth ${c.value}. The train collects it by riding over its track.`
+        : 'Coins are collected when the train rides over their track. Plan a route through this one!');
+    }
   }
 }
 
@@ -966,7 +1003,17 @@ function updateHud(full) {
   if (full) {
     $('puzzleNo').textContent = 'PUZZLE ' + String(L.index + 1).padStart(2, '0');
     splitChars($('levelName'), L.name);
-    $('goal').textContent = `Go from START to STATION and collect all ${NUM_WORDS[L.coins.length]} coins.`;
+    $('modeTag').textContent = L.mode === 'target' ? 'COIN TARGET' : 'ONE-LINE RAILWAY';
+    if (L.mode === 'target') {
+      const kinds = [...new Set(L.coins.map(c => c.value))].sort((a, b) => a - b);
+      $('goal').innerHTML = `Reach the STATION with coins worth <b>exactly ${L.target}</b>.`;
+      $('rules').textContent = `Coins on this board: ${kinds.join(' · ')}. Pick the right ones: any more or less and the station won't accept the load.`;
+    } else {
+      $('goal').textContent = `Go from START to STATION and collect all ${NUM_WORDS[L.coins.length]} coins.`;
+      $('rules').textContent = 'Stay on the rails. Keep one continuous line. Never cross it or visit a dot twice.';
+    }
+    $('tTarget').textContent = L.target ?? '';
+    targetHud.key = null;
     $('diffText').textContent = DIFF_LABEL[L.difficulty];
     const tier = LEVELS.filter(x => x.difficulty === L.difficulty);
     $('diffOf').textContent = `${tier.indexOf(L) + 1} of ${tier.length}`;
@@ -978,6 +1025,29 @@ function updateHud(full) {
     $('coinGot').textContent = '0';
     $('timer').textContent = '0:00';
     document.title = `${L.name} · One-Line Railway`;
+  }
+}
+/** Coin Target HUD: target, collected, remaining, plus a chip per coin in the wagon. */
+const targetHud = { key: null, shown: 0 };
+function setTargetHud(values) {
+  const L = W.L, sum = values.reduce((a, b) => a + b, 0);
+  const key = values.join(',');
+  if (key === targetHud.key) return;
+  const grew = targetHud.key !== null && values.length > (targetHud.key ? targetHud.key.split(',').length : 0);
+  targetHud.key = key;
+  const panel = $('targetPanel');
+  panel.classList.toggle('exact', sum === L.target);
+  panel.classList.toggle('over', sum > L.target);
+  const left = L.target - sum;
+  $('tLeftLabel').textContent = left < 0 ? 'Over by' : 'Left';
+  $('tLeft').textContent = Math.abs(left);
+  gsap.to(targetHud, { shown: sum, duration: 0.45, ease: 'power2.out', onUpdate: () => { $('tGot').textContent = Math.round(targetHud.shown); } });
+  gsap.to('#tFill', { width: `${Math.min(100, (sum / L.target) * 100)}%`, duration: 0.5, ease: 'power2.out' });
+  $('tChips').innerHTML = values.map(v => `<span class="chip v${v}">${v}</span>`).join('');
+  if (grew) {
+    const last = $('tChips').lastElementChild;
+    if (last) gsap.fromTo(last, { scale: 1.9, rotate: -40 }, { scale: 1, rotate: 0, duration: 0.6, ease: 'elastic.out(1, 0.4)' });
+    gsap.fromTo('.tp-stats b', { scale: 1.35 }, { scale: 1, duration: 0.5, ease: 'back.out(3)' });
   }
 }
 function setSlots(n) {
@@ -994,15 +1064,15 @@ function setSlots(n) {
 }
 
 /** A 2D coin flies from the 3D coin up into its HUD slot. */
-function flyCoinToHud(worldPos, slotIndex, onLand) {
+function flyCoinToHud(worldPos, slotIndex, onLand, value = 0) {
   const v = worldPos.clone().project(camera);
   const r = canvas.getBoundingClientRect();
   const x0 = r.left + (v.x + 1) / 2 * r.width, y0 = r.top + (1 - v.y) / 2 * r.height;
-  const slot = $('coinSlots').children[Math.min(slotIndex, $('coinSlots').children.length - 1)];
+  const slot = value ? $('tGot') : $('coinSlots').children[Math.min(slotIndex, $('coinSlots').children.length - 1)];
   if (!slot) { onLand(); return; }
   const sr = slot.getBoundingClientRect();
   const el = document.createElement('div');
-  el.className = 'fly-coin'; el.innerHTML = STAR_SVG;
+  el.className = 'fly-coin' + (value ? ` valued v${value}` : ''); el.innerHTML = value ? `<span>${value}</span>` : STAR_SVG;
   $('flyLayer').appendChild(el);
   gsap.set(el, { x: x0, y: y0, scale: 0.4 });
   gsap.timeline({ onComplete: () => { el.remove(); onLand(); } })
@@ -1046,7 +1116,9 @@ function thumbSvg(L) {
   const th = THEMES[L.theme];
   const paths = L.edges.map(e => `<polyline points="${e.points.filter((_, i) => i % 4 === 0 || i === e.points.length - 1).map(p => p.join(',')).join(' ')}"/>`).join('');
   const dots = L.nodes.map(n => `<circle cx="${n.x}" cy="${n.y}" r="${n.i === L.start || n.i === L.station ? 22 : 15}"/>`).join('');
-  const coins = L.coins.map(c => `<circle cx="${c.x}" cy="${c.y}" r="26"/>`).join('');
+  const coins = L.coins.map(c => L.mode === 'target'
+    ? `<g><circle cx="${c.x}" cy="${c.y}" r="34" fill="${M.COIN_STYLE[c.value].body}" stroke="${M.COIN_STYLE[c.value].deep}"/><text x="${c.x}" y="${c.y + 15}" text-anchor="middle" font-size="44" font-weight="800" fill="${M.COIN_STYLE[c.value].ink}" stroke="none">${c.value}</text></g>`
+    : `<circle cx="${c.x}" cy="${c.y}" r="26"/>`).join('');
   return `<svg class="thumb" viewBox="${vb}" preserveAspectRatio="xMidYMid meet" style="background:${th.board}">
     <g fill="none" stroke="${th.accent}" stroke-width="16" stroke-linecap="round" stroke-linejoin="round" opacity=".55">${paths}</g>
     <g fill="#fff" stroke="${th.accent}" stroke-width="7">${dots}</g>
@@ -1054,27 +1126,37 @@ function thumbSvg(L) {
 }
 const fmtTime = ms => { const s = Math.floor(ms / 1000); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
 
+// The picker can browse either mode; choosing a card switches the game to that mode.
+let browseMode = 'classic';
 function openLevels() {
   if (state.busy) return;
   audio.init(); audio.click();
+  browseMode = gameMode;
+  renderLevels();
+  showModal($('levelModal'));
+}
+function renderLevels(animate = true) {
   const tiers = ['easy', 'medium', 'hard'];
-  const solved = Object.keys(progress.done).length;
-  $('overallText').textContent = `${solved} of ${LEVELS.length} lines complete`;
+  const set = LEVEL_SETS[browseMode];
+  const key = i => (browseMode === 'target' ? 't' : '') + i;
+  const solved = set.filter(L => progress.done[key(L.index)]).length;
+  document.querySelectorAll('#levelsMode button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.mode === browseMode)));
+  $('overallText').textContent = `${solved} of ${set.length} ${browseMode === 'target' ? 'coin targets' : 'lines'} complete`;
   $('levelGrid').innerHTML = tiers.map(t => {
-    const items = LEVELS.filter(L => L.difficulty === t).map(L => `
-      <button class="lvl ${state.mode === 'level' && L.index === state.level ? 'current' : ''}" data-i="${L.index}" aria-label="Puzzle ${L.index + 1}: ${L.name}">
+    const items = set.filter(L => L.difficulty === t).map(L => `
+      <button class="lvl ${state.mode === 'level' && W && W.L === L ? 'current' : ''}" data-i="${L.index}" aria-label="Puzzle ${L.index + 1}: ${L.name}">
         ${thumbSvg(L)}
-        ${progress.done[L.index] ? '<span class="done"><svg viewBox="0 0 24 24"><path d="M5 13l4 4L19 7"/></svg></span>' : ''}
-        <div class="meta"><span class="num">PUZZLE ${String(L.index + 1).padStart(2, '0')}</span><span class="num">${L.coins.length} coins</span></div>
+        ${progress.done[key(L.index)] ? '<span class="done"><svg viewBox="0 0 24 24"><path d="M5 13l4 4L19 7"/></svg></span>' : ''}
+        <div class="meta"><span class="num">PUZZLE ${String(L.index + 1).padStart(2, '0')}</span><span class="num">${L.mode === 'target' ? 'Target ' + L.target : L.coins.length + ' coins'}</span></div>
         <div class="name">${L.name}</div>
-        <div class="best">${progress.best[L.index] ? 'Best ' + fmtTime(progress.best[L.index]) : '&nbsp;'}</div>
+        <div class="best">${progress.best[key(L.index)] ? 'Best ' + fmtTime(progress.best[key(L.index)]) : '&nbsp;'}</div>
       </button>`).join('');
-    const done = LEVELS.filter(L => L.difficulty === t && progress.done[L.index]).length;
+    const done = set.filter(L => L.difficulty === t && progress.done[key(L.index)]).length;
     return `<section class="tier"><h3><span class="bars" data-level="${DIFF_BARS[t]}"><i></i><i></i><i></i></span>${DIFF_LABEL[t]} · ${done}/5 solved</h3><div class="tier-grid">${items}</div></section>`;
   }).join('');
   const cards = $('levelGrid').querySelectorAll('.lvl');
   cards.forEach(b => {
-    b.onclick = async () => { audio.click(); await hideModal($('levelModal')); goToLevel(+b.dataset.i); };
+    b.onclick = async () => { audio.click(); await hideModal($('levelModal')); setGameMode(browseMode); goToLevel(+b.dataset.i); };
     b.onmouseenter = () => audio.hover();
     b.onmousemove = e => {
       const r = b.getBoundingClientRect();
@@ -1082,10 +1164,34 @@ function openLevels() {
     };
     b.onmouseleave = () => gsap.to(b, { rotateX: 0, rotateY: 0, y: 0, duration: 0.5, ease: 'elastic.out(1, 0.5)' });
   });
-  showModal($('levelModal'));
-  gsap.fromTo($('overallFill'), { width: 0 }, { width: `${(solved / LEVELS.length) * 100}%`, duration: 0.9, ease: 'power2.out', delay: 0.2 });
-  gsap.from(cards, { y: 30, autoAlpha: 0, scale: 0.9, duration: 0.5, stagger: 0.035, ease: 'back.out(1.6)', delay: 0.1 });
+  gsap.fromTo($('overallFill'), { width: 0 }, { width: `${(solved / set.length) * 100}%`, duration: 0.9, ease: 'power2.out', delay: animate ? 0.2 : 0 });
+  gsap.from(cards, { y: 30, autoAlpha: 0, scale: 0.9, duration: 0.5, stagger: animate ? 0.035 : 0.015, ease: 'back.out(1.6)', delay: animate ? 0.1 : 0 });
 }
+document.querySelectorAll('#levelsMode button').forEach(b => b.addEventListener('click', () => {
+  if (browseMode === b.dataset.mode) return;
+  audio.click(); browseMode = b.dataset.mode; renderLevels(false);
+}));
+
+/** Mode switch on the title screen + labels that depend on the mode. */
+function syncModeUi() {
+  document.querySelectorAll('#introMode button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.mode === gameMode)));
+  const t = gameMode === 'target';
+  $('introStep2').innerHTML = t ? '<b>Hit the target</b><small>exact coin total</small>' : '<b>Collect</b><small>every coin</small>';
+  $('introSub').textContent = t
+    ? 'Lay one line of track from START to the STATION. Coins are worth 1, 2, 5 or 7: pick up coins that add up to exactly the target, never visiting a dot twice.'
+    : 'Lay one continuous line of track from START to the STATION. Pick up every coin on the way and never visit a dot twice.';
+  if (state.mode === 'intro') {
+    const solved = solvedCount(), resume = resumeLevel();
+    $('introProgress').textContent = `${solved} of ${LEVELS.length} ${t ? 'coin targets' : 'lines'} complete`;
+    $('playLabel').textContent = solved || resume ? `Continue · Puzzle ${String(resume + 1).padStart(2, '0')}` : 'Play';
+    gsap.to('#introFill', { width: `${(solved / LEVELS.length) * 100}%`, duration: 0.6, ease: 'power2.out' });
+  }
+}
+document.querySelectorAll('#introMode button').forEach(b => b.addEventListener('click', () => {
+  audio.init(); audio.click();
+  gsap.fromTo(b, { scale: 0.9 }, { scale: 1, duration: 0.45, ease: 'elastic.out(1.2, 0.4)' });
+  setGameMode(b.dataset.mode);
+}));
 
 // ─────────────────────────────────────────────────────────────────────
 // Transitions (GSAP)
@@ -1160,7 +1266,7 @@ function levelBanner() {
   const L = W.L;
   $('lcNum').textContent = 'PUZZLE ' + String(L.index + 1).padStart(2, '0');
   const chars = splitChars($('lcName'), L.name);
-  $('lcMeta').textContent = `${DIFF_LABEL[L.difficulty]} · ${L.coins.length} COINS`;
+  $('lcMeta').textContent = L.mode === 'target' ? `${DIFF_LABEL[L.difficulty]} · COIN TARGET ${L.target}` : `${DIFF_LABEL[L.difficulty]} · ${L.coins.length} COINS`;
   const card = $('levelCard');
   return gsap.timeline()
     .set(card, { autoAlpha: 1, y: 0 })
@@ -1196,7 +1302,10 @@ async function goToLevel(i) {
   audio.whoosh(true);
   await enterLevel().then();
   state.busy = false;
-  if (!Object.keys(progress.done).length && state.level === 0) toast('Tap the glowing dot next to the train to lay your first piece of track.');
+  if (W.L.mode === 'target' && !progress.seenTarget) {
+    progress.seenTarget = true; store.save(progress);
+    toast(`Coin Target: collect coins worth exactly ${W.L.target}, then reach the station. Watch the Left counter.`);
+  } else if (!solvedCount() && state.level === 0) toast('Tap the glowing dot next to the train to lay your first piece of track.');
   else if (!progress.seenControls) {
     progress.seenControls = true; store.save(progress);
     const touch = matchMedia('(pointer: coarse)').matches;
@@ -1212,17 +1321,15 @@ const intro = createIntro({ spawnPuff, audio });
 scene.add(intro.group);
 const introTitleChars = [];
 document.querySelectorAll('.intro-title .w').forEach(w => { introTitleChars.push(...splitChars(w, w.textContent)); });
-const INTRO_BITS = '.intro-badge, .intro-sub, .intro-steps li, .intro-actions > *, .intro-progress, .intro-hint, .intro-corner';
+const INTRO_BITS = '.intro-badge, .intro-sub, .intro-steps li, #introMode, .intro-actions > *, .intro-progress, .intro-hint, .intro-corner';
 
 function introIn() {
   setMode('intro');
   intro.group.visible = true;
   tweenSky(INTRO_BG, 0.8);
   fitCamera();
-  const solved = Object.keys(progress.done).length;
-  $('introProgress').textContent = `${solved} of ${LEVELS.length} lines complete`;
-  const resume = progress.level || 0;
-  $('playLabel').textContent = solved || resume ? `Continue · Puzzle ${String(resume + 1).padStart(2, '0')}` : 'Play';
+  const solved = solvedCount();
+  syncModeUi();
   gsap.set('#intro', { autoAlpha: 1 });
   gsap.killTweensOf(introTitleChars);
   const tl = gsap.timeline();
@@ -1233,6 +1340,7 @@ function introIn() {
       { y: 0, autoAlpha: 1, rotate: 0, duration: 0.9, stagger: 0.045, ease: 'bounce.out' }, 0.4)
     .fromTo('.intro-sub', { y: 20, autoAlpha: 0 }, { y: 0, autoAlpha: 1, duration: 0.6 }, 1.1)
     .fromTo('.intro-steps li', { y: 30, autoAlpha: 0, scale: 0.85 }, { y: 0, autoAlpha: 1, scale: 1, duration: 0.55, stagger: 0.1, ease: 'back.out(2)' }, 1.25)
+    .fromTo('#introMode', { y: 30, autoAlpha: 0 }, { y: 0, autoAlpha: 1, duration: 0.6, ease: 'back.out(2)' }, 1.42)
     .fromTo('.intro-actions > *', { y: 30, autoAlpha: 0 }, { y: 0, autoAlpha: 1, duration: 0.6, stagger: 0.1, ease: 'back.out(2)' }, 1.5)
     .fromTo('.intro-progress, .intro-hint, .intro-corner', { y: 0, autoAlpha: 0 }, { autoAlpha: 1, duration: 0.6 }, 1.8)
     .fromTo('#introFill', { width: 0 }, { width: `${(solved / LEVELS.length) * 100}%`, duration: 1, ease: 'power2.out' }, 1.9)
@@ -1294,7 +1402,9 @@ function hint() {
   state.hints++;
   if (k < route.length) {
     setRoute(route.slice(0, k));
-    toast('That route can\'t collect every coin. Rewound to the last dot on the right line.');
+    toast(W.L.mode === 'target'
+      ? `That route can't add up to exactly ${W.L.target}. Rewound to the last dot on the right line.`
+      : 'That route can\'t collect every coin. Rewound to the last dot on the right line.');
   }
   state.hintNode = sol[k];
   audio.hint();
@@ -1333,7 +1443,7 @@ press('btnLevels', openLevels);
 press('btnHome', goHome);
 press('btnReplay', () => { audio.click(); goToLevel(state.level); });
 press('btnWinNext', () => { audio.click(); goToLevel(state.level + 1); });
-press('btnPlay', () => { audio.click(); goToLevel(progress.level || 0); });
+press('btnPlay', () => { audio.click(); goToLevel(resumeLevel()); });
 press('btnIntroLevels', openLevels);
 press('btnZoomIn', () => setZoom(rig.zoomGoal * 0.75, null));
 press('btnZoomOut', () => setZoom(rig.zoomGoal / 0.75, null));
@@ -1379,10 +1489,10 @@ window.addEventListener('keydown', e => {
 function win() {
   state.won = true;
   state.elapsed = performance.now() - state.startedAt;
-  const prevBest = progress.best[state.level];
+  const prevBest = progress.best[pkey(state.level)];
   const newBest = !prevBest || state.elapsed < prevBest;
-  progress.done[state.level] = true;
-  if (newBest) progress.best[state.level] = Math.round(state.elapsed);
+  progress.done[pkey(state.level)] = true;
+  if (newBest) progress.best[pkey(state.level)] = Math.round(state.elapsed);
   store.save(progress);
   refreshRoute();
   audio.whistle(true);
@@ -1400,10 +1510,17 @@ function win() {
   tl.to(rig.focus, { x: focus.x, y: focus.y, z: focus.z, duration: 1.4, ease: 'power2.inOut' }, 0)
     .to(rig, { dolly: 0.8, duration: 1.4, ease: 'power2.inOut' }, 0);
   const last = state.level === LEVELS.length - 1;
-  const solvedAll = Object.keys(progress.done).length >= LEVELS.length;
-  $('winTitle').textContent = last && solvedAll ? 'All 15 lines complete!' : 'Station reached!';
-  $('winText').textContent = `All ${W.coins.length} coins collected on ${W.L.name}.`;
-  $('winCoins').innerHTML = W.coins.map(() => `<span class="slot on">${STAR_SVG}</span>`).join('');
+  const solvedAll = solvedCount() >= LEVELS.length;
+  if (W.L.mode === 'target') {
+    const picked = W.coins.filter(c => c.collected).sort((a, b) => a.sAt - b.sAt).map(c => c.value);
+    $('winTitle').textContent = last && solvedAll ? 'All 15 targets hit!' : 'Exact amount!';
+    $('winText').textContent = `${picked.join(' + ')} = ${W.L.target} on ${W.L.name}.`;
+    $('winCoins').innerHTML = picked.map(v => `<span class="chip v${v}">${v}</span>`).join('');
+  } else {
+    $('winTitle').textContent = last && solvedAll ? 'All 15 lines complete!' : 'Station reached!';
+    $('winText').textContent = `All ${W.coins.length} coins collected on ${W.L.name}.`;
+    $('winCoins').innerHTML = W.coins.map(() => `<span class="slot on">${STAR_SVG}</span>`).join('');
+  }
   $('statTime').textContent = fmtTime(state.elapsed);
   $('statDots').textContent = state.route.length;
   $('statHints').textContent = state.hints;
@@ -1513,7 +1630,7 @@ function tickLevel(dt, time) {
         const wp = world.localToWorld(c.home.clone());
         burst(wp, ['#ffd23f', '#fff3b0', '#ffb000'], 16, 1.8, 0.8, 2.4);
         shockwave(wp.clone().setY(0.12), '#ffd23f');
-        flyCoinToHud(wp, order, () => { if (c.flyId === id) c.landed = true; });
+        flyCoinToHud(wp, order, () => { if (c.flyId === id) c.landed = true; }, W.L.mode === 'target' ? c.value : 0);
       } else {
         audio.uncoin();
         gsap.fromTo(c, { appear: 0 }, { appear: 1, duration: 0.6, ease: 'back.out(3)' });
@@ -1546,7 +1663,9 @@ function tickLevel(dt, time) {
       g.visible = false; c.glow.visible = false;
     }
   });
-  setSlots(arrivedCount);
+  if (W.L.mode === 'target') targetFeedback();
+  else setSlots(arrivedCount);
+  W.park.update(dt, time);
   const inWagon = W.coins.filter(x => x.collected && x.anim >= 1).length;
   W.wagon.cargo.forEach((m, i) => { m.visible = i < inWagon; });
 
@@ -1571,7 +1690,18 @@ function tickLevel(dt, time) {
   if (arrived && !state.won && !state.arrivedNotice) {
     state.arrivedNotice = true;
     const got = W.coins.filter(c => c.collected).length;
-    if (got === W.coins.length) win();
+    if (W.L.mode === 'target') {
+      const T = W.L.target, sum = W.coins.filter(c => c.collected).reduce((a, c) => a + c.value, 0);
+      if (sum === T) win();
+      else {
+        toast(sum < T
+          ? `The station needs exactly ${T}, but the train only carries ${sum} (${T - sum} short). Undo or reset and pick other coins.`
+          : `The train carries ${sum}, which is ${sum - T} over the target of ${T}. Undo or reset and drop a coin.`, true);
+        audio.miss();
+        shake(0.15);
+        gsap.fromTo('#targetPanel', { x: -8 }, { x: 0, duration: 0.6, ease: 'elastic.out(1.5, 0.2)' });
+      }
+    } else if (got === W.coins.length) win();
     else {
       const miss = W.coins.length - got;
       toast(`The train reached the station but missed ${miss} coin${miss > 1 ? 's' : ''}. Undo or reset to try again.`, true);
@@ -1579,6 +1709,25 @@ function tickLevel(dt, time) {
       shake(0.15);
     }
   }
+}
+
+/** Coin Target: update the HUD and cheer (or warn) as the total changes. */
+function targetFeedback() {
+  const landed = W.coins.filter(c => c.collected && c.landed).sort((a, b) => a.sAt - b.sAt).map(c => c.value);
+  setTargetHud(landed);
+  const sum = landed.reduce((a, b) => a + b, 0), T = W.L.target;
+  const head = state.route[state.route.length - 1];
+  if (sum === T && !state.exactShown && !state.won) {
+    state.exactShown = true;
+    audio.exact();
+    gsap.fromTo('#targetPanel', { scale: 1.08 }, { scale: 1, duration: 0.7, ease: 'elastic.out(1, 0.35)' });
+    if (head !== W.L.station) toast(`Exactly ${T}! Now run the train to the STATION without picking up another coin.`);
+  } else if (sum !== T) state.exactShown = false;
+  if (sum > T && !state.overShown) {
+    state.overShown = true;
+    audio.over();
+    toast(`Over the target by ${sum - T}! Undo to drop the last coin, or reset.`, true);
+  } else if (sum <= T) state.overShown = false;
 }
 
 let chirpT = 6;
@@ -1640,7 +1789,8 @@ introIn();
 
 // Testing hook (used by tools/playtest.js)
 window.__railway = {
-  state, motion, rig, LEVELS, goToLevel, tapNode, solution: () => state.solution, get world() { return W; },
+  state, motion, rig, goToLevel, tapNode, solution: () => state.solution, get world() { return W; },
+  get LEVELS() { return LEVELS; }, get gameMode() { return gameMode; }, setGameMode, LEVEL_SETS,
   screenOf(obj) {
     const v = obj.getWorldPosition(new THREE.Vector3()).project(camera), r = canvas.getBoundingClientRect();
     return { x: r.left + (v.x + 1) / 2 * r.width, y: r.top + (1 - v.y) / 2 * r.height };

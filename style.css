@@ -302,3 +302,58 @@ kbd { font-family: var(--ui); font-weight: 800; font-size: 12px; padding: 2px 7p
   .title-block { padding: 8px 12px; }
   .coin-panel { padding: 7px 12px; }
 }
+
+/* ═════════════ Coin Target mode ═════════════ */
+#introStep2 { display: contents; }
+.mode-switch { display: inline-flex; gap: 4px; padding: 4px; margin: 0 0 22px; border-radius: 18px; background: rgba(255,255,255,.16); border: 1px solid rgba(255,255,255,.32); backdrop-filter: blur(8px); }
+.mode-switch button {
+  border: 0; cursor: pointer; border-radius: 14px; padding: 8px 16px; background: transparent; color: #fff;
+  display: grid; text-align: left; transition: background .2s, color .2s, box-shadow .2s;
+}
+.mode-switch button b { font-family: var(--display); font-weight: 600; font-size: 16px; }
+.mode-switch button small { font-size: 12px; font-weight: 700; opacity: .85; }
+.mode-switch button:hover { background: rgba(255,255,255,.14); }
+.mode-switch button[aria-pressed="true"] { background: #fff; color: var(--ink); box-shadow: 0 4px 12px rgba(0,0,0,.15); }
+.mode-switch.small { margin: 8px 0 6px; background: rgba(31,48,56,.06); border-color: rgba(31,48,56,.1); }
+.mode-switch.small button { color: var(--ink); padding: 6px 14px; }
+.mode-switch.small button b { font-size: 14px; }
+.mode-switch.small button[aria-pressed="true"] { background: var(--accent); color: #fff; }
+
+.target-panel { display: none; width: 100%; min-width: 230px; }
+body.mode-target .target-panel { display: grid; gap: 5px; }
+body.mode-target .coin-label, body.mode-target .coin-slots { display: none; }
+.tp-row { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+.tp-label { font-family: var(--display); font-weight: 600; font-size: 14px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.tp-target { font-family: var(--display); font-weight: 700; font-size: 30px; line-height: 1; color: var(--accent); font-variant-numeric: tabular-nums; }
+.tp-bar { height: 9px; border-radius: 99px; background: rgba(31,48,56,.1); overflow: hidden; }
+.tp-fill { height: 100%; width: 0; border-radius: inherit; background: linear-gradient(90deg, #ffd23f, #f5a524); transition: background .3s; }
+.tp-stats { display: flex; justify-content: space-between; gap: 12px; font-size: 13px; font-weight: 800; color: var(--muted); }
+.tp-stats b { display: inline-block; font-family: var(--display); font-size: 19px; color: var(--ink); font-variant-numeric: tabular-nums; }
+.tp-chips { display: flex; flex-wrap: wrap; gap: 4px; min-height: 24px; }
+.target-panel.exact .tp-fill { background: linear-gradient(90deg, #3ecf8e, #23a565); }
+.target-panel.exact .tp-target, .target-panel.exact #tLeft { color: #23a565; }
+.target-panel.over .tp-fill { background: linear-gradient(90deg, #ff7a6b, #e8413c); }
+.target-panel.over #tLeft, .target-panel.over #tLeftLabel { color: #d93a33; }
+
+/* value chips: HUD, win card, flying coins share the denomination colours */
+.chip, .fly-coin.valued {
+  display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 50%;
+  font-family: var(--display); font-weight: 700; font-size: 13px; border: 2px solid;
+}
+.v1 { background: radial-gradient(circle at 35% 30%, #ffd1a8, #f0a05f 60%, #c8733a); border-color: #b8622c; color: #5a2a08; }
+.v2 { background: radial-gradient(circle at 35% 30%, #ffffff, #e3eaf1 60%, #b9c6d3); border-color: #9fb0c2; color: #2f3f52; }
+.v5 { background: radial-gradient(circle at 35% 30%, #fff1a8, #ffd447 55%, #e8a40c); border-color: #e8960c; color: #6b4708; }
+.v7 { background: radial-gradient(circle at 35% 30%, #ffc2d6, #ff7aa8 55%, #d84a7c); border-color: #d23a6e; color: #5c0b2c; }
+.fly-coin.valued { width: 34px; height: 34px; font-size: 18px; box-shadow: 0 0 18px rgba(255, 255, 255, .8); }
+.win-coins .chip { width: 40px; height: 40px; font-size: 20px; }
+@media (max-width: 760px) {
+  .mode-switch { margin-bottom: 10px; }
+  .mode-switch button { padding: 6px 12px; }
+  .mode-switch button small { display: none; }
+  body.mode-target .target-panel { min-width: 0; grid-template-columns: auto 1fr auto; align-items: center; column-gap: 10px; }
+  body.mode-target .tp-bar { grid-column: 2; grid-row: 1; }
+  body.mode-target .tp-row { grid-column: 1; grid-row: 1; }
+  body.mode-target .tp-stats { grid-column: 3; grid-row: 1; }
+  body.mode-target .tp-chips { grid-column: 1 / -1; min-height: 0; }
+  .tp-target { font-size: 22px; }
+}

@@ -15,8 +15,12 @@ export function arc(cx, cy, rx, ry, d1, d2) {
 
 export const edgeKey = (a, b) => (a < b ? a + '|' + b : b + '|' + a);
 
-/** Turn a level definition into an indexed graph. */
-export function buildLevel(def, index = 0) {
+/**
+ * Turn a level definition into an indexed graph.
+ * mode 'classic': collect every coin.  mode 'target': coins carry values and the
+ * route must collect coins worth exactly `def.target.value`.
+ */
+export function buildLevel(def, index = 0, mode = 'classic') {
   const names = Object.keys(def.nodes);
   const id = new Map(names.map((n, i) => [n, i]));
   const nodes = names.map((n, i) => ({ i, name: n, x: def.nodes[n][0], y: def.nodes[n][1] }));
@@ -36,16 +40,18 @@ export function buildLevel(def, index = 0) {
     adj[ia].push({ to: ib, edge: e.i });
     adj[ib].push({ to: ia, edge: e.i });
   }
-  const coins = def.coins.map(([a, b, t = 0.5]) => {
+  const coinDefs = mode === 'target' ? def.target.coins : def.coins;
+  const coins = coinDefs.map(([a, b, t = 0.5, value = 1]) => {
     const k = edgeKey(id.get(a), id.get(b));
     if (!edgeIndex.has(k)) throw new Error(`${def.name}: coin on missing edge ${a}-${b}`);
     const e = edges[edgeIndex.get(k)];
     // t is measured from the edge's first endpoint as written in the edge list
     const pos = pointAt(e.points, t);
-    return { edge: e.i, t, x: pos[0], y: pos[1] };
+    return { edge: e.i, t, x: pos[0], y: pos[1], value };
   });
   return {
-    index, name: def.name, difficulty: def.difficulty, theme: def.theme,
+    index, name: def.name, difficulty: def.difficulty, theme: def.theme, mode,
+    target: mode === 'target' ? def.target.value : null,
     nodes, edges, adj, coins, edgeIndex,
     start: id.get(def.start), station: id.get(def.station),
     edgeBetween(u, v) { const k = edgeIndex.get(edgeKey(u, v)); return k === undefined ? -1 : k; },
@@ -186,4 +192,64 @@ export function findCrossings(level) {
     if (hit) out.push([a.i, b.i]);
   }
   return out;
+}
+
+/** Coin value collected per edge (several coins may share an edge). */
+export function edgeValues(level) {
+  const v = new Float64Array(level.edges.length);
+  for (const c of level.coins) v[c.edge] += c.value;
+  return v;
+}
+
+/**
+ * Coin-target mode: count simple START→STATION routes whose coins add up to
+ * exactly level.target. Coins are positive, so a route that overshoots is pruned.
+ */
+export function solveTarget(level, { limit = Infinity, keep = 1, target = level.target } = {}) {
+  const N = level.nodes.length, T = level.station;
+  const val = edgeValues(level);
+  const visited = new Uint8Array(N);
+  const path = [level.start], paths = [];
+  let count = 0, sum = 0;
+  const seen = new Int32Array(N), stack = new Int32Array(N);
+  let stamp = 0;
+  function stationReachable(head) {
+    stamp++;
+    let sp = 0; stack[sp++] = head; seen[head] = stamp;
+    while (sp) {
+      const u = stack[--sp];
+      for (const { to } of level.adj[u]) {
+        if (to === T) return true;
+        if (seen[to] === stamp || visited[to]) continue;
+        seen[to] = stamp; stack[sp++] = to;
+      }
+    }
+    return false;
+  }
+  function dfs(u) {
+    if (count >= limit) return;
+    if (u === T) {
+      if (sum === target) { count++; if (paths.length < keep) paths.push(path.slice()); }
+      return;
+    }
+    if (!stationReachable(u)) return;
+    for (const { to, edge } of level.adj[u]) {
+      if (visited[to] || sum + val[edge] > target) continue;
+      visited[to] = 1; path.push(to); sum += val[edge];
+      dfs(to);
+      visited[to] = 0; path.pop(); sum -= val[edge];
+      if (count >= limit) return;
+    }
+  }
+  visited[level.start] = 1;
+  dfs(level.start);
+  return { count, paths };
+}
+
+/** Value of the coins on a route (list of node indices). */
+export function routeValue(level, route) {
+  const val = edgeValues(level);
+  let s = 0;
+  for (let k = 1; k < route.length; k++) s += val[level.edgeBetween(route[k - 1], route[k])];
+  return s;
 }

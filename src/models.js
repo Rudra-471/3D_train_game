@@ -420,17 +420,58 @@ const coinGold = mat('#ffd447', { roughness: 0.18, metalness: 0.5, emissive: '#f
 const coinDeep = mat('#e8960c', { roughness: 0.25, metalness: 0.45, emissive: '#b86a00', emissiveIntensity: 0.4 });
 export const SHARED = new Set([coinBodyGeo, coinRimGeo, coinStarGeo, coinGold, coinDeep]);
 
-export function buildCoin() {
+// Coin Target mode: each denomination has its own metal and a number on its face.
+export const COIN_STYLE = {
+  1: { body: '#f0a05f', deep: '#b8622c', glow: '#ff9a4a', ink: '#7a3a12', name: 'bronze' },
+  2: { body: '#eef3f8', deep: '#9fb0c2', glow: '#cfe6ff', ink: '#3d5068', name: 'silver' },
+  5: { body: '#ffd447', deep: '#e8960c', glow: '#ffc928', ink: '#8a4f00', name: 'gold' },
+  7: { body: '#ff7aa8', deep: '#d23a6e', glow: '#ff5c9a', ink: '#6e0f35', name: 'ruby' },
+};
+const coinMats = {};
+function coinMaterials(value) {
+  if (!value) return { body: coinGold, deep: coinDeep, glow: '#ffc928' };
+  if (coinMats[value]) return coinMats[value];
+  const st = COIN_STYLE[value] || COIN_STYLE[5];
+  const c = document.createElement('canvas'); c.width = c.height = 128;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = st.body; ctx.beginPath(); ctx.arc(64, 64, 62, 0, Math.PI * 2); ctx.fill();
+  ctx.lineWidth = 6; ctx.strokeStyle = st.deep; ctx.beginPath(); ctx.arc(64, 64, 54, 0, Math.PI * 2); ctx.stroke();
+  ctx.font = '800 84px Fredoka, Nunito, system-ui, sans-serif';
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillStyle = 'rgba(255,255,255,.55)'; ctx.fillText(String(value), 64, 71);
+  ctx.fillStyle = st.ink; ctx.fillText(String(value), 64, 68);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4; tex.userData.shared = true;
+  const m = {
+    body: mat(st.body, { roughness: 0.2, metalness: 0.45, emissive: st.deep, emissiveIntensity: 0.45 }),
+    deep: mat(st.deep, { roughness: 0.25, metalness: 0.45, emissive: st.deep, emissiveIntensity: 0.35 }),
+    face: new THREE.MeshStandardMaterial({ map: tex, roughness: 0.3, metalness: 0.2, emissive: '#ffffff', emissiveMap: tex, emissiveIntensity: 0.35, transparent: true }),
+    glow: st.glow,
+  };
+  SHARED.add(m.body); SHARED.add(m.deep); SHARED.add(m.face);
+  return (coinMats[value] = m);
+}
+const coinFaceGeo = new THREE.CircleGeometry(0.36, 40);
+SHARED.add(coinFaceGeo);
+
+/** A collectable coin. With a value (1, 2, 5, 7) it shows the number in its own colour. */
+export function buildCoin(value = 0) {
   const g = new THREE.Group();
   const inner = new THREE.Group(); g.add(inner);
   inner.rotation.order = 'YXZ'; // yaw towards the camera, then lean back so the face shows
-  inner.add(new THREE.Mesh(coinBodyGeo, coinGold));
-  inner.add(new THREE.Mesh(coinRimGeo, coinDeep));
-  const s1 = new THREE.Mesh(coinStarGeo, coinDeep); s1.position.z = 0.045; inner.add(s1);
-  const s2 = new THREE.Mesh(coinStarGeo, coinDeep); s2.position.z = -0.07; inner.add(s2);
+  const cm = coinMaterials(value);
+  inner.add(new THREE.Mesh(coinBodyGeo, cm.body));
+  inner.add(new THREE.Mesh(coinRimGeo, cm.deep));
+  if (value) {
+    const f1 = new THREE.Mesh(coinFaceGeo, cm.face); f1.position.z = 0.058; inner.add(f1);
+    const f2 = new THREE.Mesh(coinFaceGeo, cm.face); f2.position.z = -0.058; f2.rotation.y = Math.PI; inner.add(f2);
+  } else {
+    const s1 = new THREE.Mesh(coinStarGeo, coinDeep); s1.position.z = 0.045; inner.add(s1);
+    const s2 = new THREE.Mesh(coinStarGeo, coinDeep); s2.position.z = -0.07; inner.add(s2);
+  }
   shadowAll(inner);
   // warm halo behind the coin so it reads from across the board
-  const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture(), color: '#ffc928', transparent: true, opacity: 0.85, depthWrite: false, blending: THREE.AdditiveBlending }));
+  const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture(), color: cm.glow, transparent: true, opacity: 0.85, depthWrite: false, blending: THREE.AdditiveBlending }));
   halo.scale.setScalar(1.7); halo.renderOrder = -1;
   g.add(halo);
   const sparkles = [];
@@ -441,10 +482,10 @@ export function buildCoin() {
   }
   // pulsing ring on the ground under the coin
   const glow = new THREE.Mesh(new THREE.RingGeometry(0.28, 0.5, 40).rotateX(-Math.PI / 2),
-    new THREE.MeshBasicMaterial({ color: '#ffcf33', transparent: true, opacity: 0.5, depthWrite: false }));
+    new THREE.MeshBasicMaterial({ color: value ? cm.glow : '#ffcf33', transparent: true, opacity: 0.5, depthWrite: false }));
   glow.name = 'glow';
   return {
-    group: g, inner, glow, halo,
+    group: g, inner, glow, halo, value,
     animate(time, phase) {
       halo.material.opacity = 0.65 + Math.sin(time * 3 + phase) * 0.2;
       sparkles.forEach((sp, k) => {
@@ -654,3 +695,158 @@ export const DECOR = {
     return g;
   },
 };
+
+// ── people and vehicles for the park lanes around the board ─────────────
+// All models face +x (like the locomotive), so rotation.y = atan2(-dz, dx).
+const skinTones = ['#f2c7a5', '#d9a07a', '#a86f4c', '#7a4a2e', '#f5d6bd'];
+const hairTones = ['#3a2a20', '#1f1b1a', '#7a4a22', '#d9a441', '#5a3a2a'];
+
+function limb(len, r, material) {
+  // capsule hanging down from a pivot at the origin
+  const pivot = new THREE.Group();
+  const m = new THREE.Mesh(new THREE.CapsuleGeometry(r, len, 4, 8), material);
+  m.position.y = -len / 2;
+  pivot.add(m);
+  return pivot;
+}
+function rod(a, b, r, material) {
+  const d = b.clone().sub(a);
+  const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, d.length(), 8), material);
+  m.position.copy(a).addScaledVector(d, 0.5);
+  m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.normalize());
+  return m;
+}
+function personBits(r, shirt, shorts) {
+  const skin = mat(skinTones[Math.floor(r() * skinTones.length)], { roughness: 0.7 });
+  const hair = mat(hairTones[Math.floor(r() * hairTones.length)], { roughness: 0.8 });
+  return { skin, hair, shirt: mat(shirt, { roughness: 0.6 }), shorts: mat(shorts, { roughness: 0.7 }), shoe: mat('#ffffff', { roughness: 0.5 }) };
+}
+function head(m, cap) {
+  const h = new THREE.Group();
+  h.add(new THREE.Mesh(new THREE.SphereGeometry(0.075, 16, 12), m.skin));
+  const top = new THREE.Mesh(new THREE.SphereGeometry(0.081, 16, 8, 0, Math.PI * 2, 0, Math.PI * 0.5), cap || m.hair);
+  top.rotation.z = 0.25; h.add(top);
+  return h;
+}
+
+/** A jogger with swinging arms and legs. */
+export function buildRunner(r, shirt = '#ff5a5f', shorts = '#2f4b7c') {
+  const g = new THREE.Group();
+  const m = personBits(r, shirt, shorts);
+  const body = new THREE.Group(); g.add(body);
+  const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.075, 0.13, 4, 10), m.shirt);
+  torso.position.y = 0.47; torso.rotation.z = -0.15; body.add(torso);
+  const hips = new THREE.Mesh(new THREE.SphereGeometry(0.075, 12, 8), m.shorts);
+  hips.position.y = 0.36; hips.scale.set(1, 0.7, 1.05); body.add(hips);
+  const hd = head(m); hd.position.set(0.035, 0.66, 0); body.add(hd);
+  const legs = [], arms = [];
+  for (const z of [-0.045, 0.045]) {
+    const leg = limb(0.24, 0.032, m.skin); leg.position.set(0, 0.36, z); body.add(leg); legs.push(leg);
+    const shoe = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.04, 0.05), m.shoe); shoe.position.set(0.02, -0.3, 0); leg.add(shoe);
+    const shortLeg = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.04, 0.09, 10), m.shorts); shortLeg.position.y = -0.04; leg.add(shortLeg);
+    const arm = limb(0.17, 0.024, m.skin); arm.position.set(0.0, 0.55, z * 2.1); body.add(arm); arms.push(arm);
+    const sleeve = new THREE.Mesh(new THREE.SphereGeometry(0.034, 10, 8), m.shirt); arm.add(sleeve);
+  }
+  shadowAll(g);
+  let ph = r() * 6;
+  return {
+    group: g, body, kind: 'runner',
+    step(ds) {
+      ph += ds * 9;
+      const sw = Math.sin(ph);
+      legs[0].rotation.z = sw * 0.75; legs[1].rotation.z = -sw * 0.75;
+      arms[0].rotation.z = -sw * 0.8; arms[1].rotation.z = sw * 0.8;
+      body.position.y = Math.abs(Math.cos(ph)) * 0.035;
+    },
+  };
+}
+
+/** A cyclist on a little bike: wheels spin and the legs pedal. */
+export function buildCyclist(r, frame = '#2f8cf0', shirt = '#ffd23f') {
+  const g = new THREE.Group();
+  const m = personBits(r, shirt, '#33424a');
+  const fm = mat(frame, { roughness: 0.35, metalness: 0.3 }), dark = mat('#2a2d33', { roughness: 0.6 }), chrome = mat('#d9dee3', { roughness: 0.25, metalness: 0.7 });
+  const wheels = [];
+  for (const x of [-0.2, 0.2]) {
+    const w = new THREE.Group();
+    w.add(new THREE.Mesh(new THREE.TorusGeometry(0.12, 0.018, 8, 28), dark));
+    for (let k = 0; k < 3; k++) { const sp = new THREE.Mesh(new THREE.BoxGeometry(0.005, 0.22, 0.005), chrome); sp.rotation.z = k * Math.PI / 3; w.add(sp); }
+    w.position.set(x, 0.13, 0); g.add(w); wheels.push(w);
+  }
+  const V = (x, y) => new THREE.Vector3(x, y, 0);
+  const seat = V(-0.06, 0.34), crank = V(0, 0.15), headT = V(0.15, 0.33);
+  for (const [a, b] of [[V(-0.2, 0.13), crank], [V(-0.2, 0.13), seat], [seat, crank], [crank, headT], [seat.clone().setX(-0.04).setY(0.3), headT], [headT, V(0.2, 0.13)]]) g.add(rod(a, b, 0.013, fm));
+  g.add(rod(headT, V(0.13, 0.41), 0.012, chrome));
+  const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.01, 0.01, 0.18, 8).rotateX(Math.PI / 2), chrome); bar.position.set(0.13, 0.41, 0); g.add(bar);
+  const saddle = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.02, 0.045), dark); saddle.position.set(-0.07, 0.355, 0); g.add(saddle);
+  const basket = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.05, 0.08), mat('#c98a4b')); basket.position.set(0.2, 0.38, 0); g.add(basket);
+  // rider
+  const rider = new THREE.Group(); g.add(rider);
+  const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.07, 0.13, 4, 10), m.shirt);
+  torso.position.set(0.0, 0.47, 0); torso.rotation.z = -0.55; rider.add(torso);
+  const helmet = mat(['#ff5a5f', '#3ecf8e', '#ffffff', '#c792ea'][Math.floor(r() * 4)], { roughness: 0.35 });
+  const hd = head(m, helmet); hd.position.set(0.08, 0.6, 0); rider.add(hd);
+  for (const z of [-0.06, 0.06]) { const arm = rod(V(0.03, 0.53).setZ(z), V(0.13, 0.42).setZ(z * 1.3), 0.022, m.skin); rider.add(arm); }
+  const legs = [];
+  for (const z of [-0.045, 0.045]) {
+    const thigh = limb(0.12, 0.03, m.shorts); thigh.position.set(-0.06, 0.37, z); rider.add(thigh);
+    const shin = limb(0.11, 0.025, m.skin); shin.position.y = -0.13; thigh.add(shin);
+    legs.push({ thigh, shin });
+  }
+  shadowAll(g);
+  let a = r() * 6;
+  return {
+    group: g, kind: 'cyclist',
+    step(ds) {
+      a += ds / 0.12;
+      wheels.forEach(w => { w.rotation.z = -a; });
+      legs.forEach(({ thigh, shin }, k) => {
+        const c = Math.sin(a * 0.55 + k * Math.PI);
+        thigh.rotation.z = 0.9 + c * 0.45; shin.rotation.z = -0.9 - c * 0.35;
+      });
+    },
+  };
+}
+
+/** A chunky toy car. */
+export function buildCar(r, color = '#ff5a5f', taxi = false) {
+  const g = new THREE.Group();
+  const paint = mat(color, { roughness: 0.3, metalness: 0.15 });
+  const glass = mat('#bfe6ff', { roughness: 0.1, metalness: 0.1, emissive: '#7cc8ff', emissiveIntensity: 0.25 });
+  const dark = mat('#2a2d33', { roughness: 0.7 }), chrome = mat('#e6eaee', { roughness: 0.25, metalness: 0.6 });
+  const body = new THREE.Mesh(new THREE.ExtrudeGeometry(roundedRect(0.62, 0.3, 0.09), { depth: 0.14, bevelEnabled: true, bevelSize: 0.03, bevelThickness: 0.03, bevelSegments: 3 }).rotateX(Math.PI / 2), paint);
+  body.position.y = 0.25; g.add(body);
+  const cabin = new THREE.Mesh(new THREE.ExtrudeGeometry(roundedRect(0.32, 0.26, 0.07), { depth: 0.11, bevelEnabled: true, bevelSize: 0.025, bevelThickness: 0.025, bevelSegments: 3 }).rotateX(Math.PI / 2), glass);
+  cabin.position.set(-0.04, 0.36, 0); g.add(cabin);
+  const roof = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.025, 0.25), paint); roof.position.set(-0.04, 0.385, 0); g.add(roof);
+  if (taxi) { const sign = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.04, 0.12), mat('#fff6c2', { emissive: '#ffd23f', emissiveIntensity: 0.6 })); sign.position.set(-0.04, 0.42, 0); g.add(sign); }
+  const wheels = [];
+  for (const x of [-0.19, 0.19]) for (const z of [-0.15, 0.15]) {
+    const w = new THREE.Group();
+    w.add(new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 0.06, 18).rotateX(Math.PI / 2), dark));
+    const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.065, 12).rotateX(Math.PI / 2), chrome); w.add(hub);
+    w.position.set(x, 0.075, z); g.add(w); wheels.push(w);
+  }
+  const lights = [];
+  for (const z of [-0.1, 0.1]) {
+    const hl = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.04, 0.06), mat('#fffbe0', { emissive: '#fff3b0', emissiveIntensity: 1.2 })); hl.position.set(0.325, 0.2, z); g.add(hl); lights.push(hl);
+    const tl = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.04, 0.05), mat('#ff3b30', { emissive: '#ff3b30', emissiveIntensity: 0.8 })); tl.position.set(-0.325, 0.2, z); g.add(tl);
+  }
+  const bumper = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.04, 0.3), chrome); bumper.position.set(0.33, 0.13, 0); g.add(bumper);
+  shadowAll(g);
+  let a = 0;
+  return {
+    group: g, kind: 'car', lights,
+    step(ds) { a += ds / 0.075; wheels.forEach(w => { w.rotation.z = -a; }); },
+  };
+}
+
+/** Street lamp with a warm glowing head. */
+export function buildLamp() {
+  const g = new THREE.Group();
+  const dark = mat('#3a4750', { roughness: 0.5, metalness: 0.3 });
+  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.035, 0.9, 8), dark); pole.position.y = 0.45; g.add(pole);
+  const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.2, 6).rotateZ(Math.PI / 2), dark); arm.position.set(0.09, 0.88, 0); g.add(arm);
+  const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.06, 14, 10), mat('#fff3c4', { emissive: '#ffd27a', emissiveIntensity: 2.2 })); bulb.position.set(0.18, 0.84, 0); g.add(bulb);
+  return shadowAll(g);
+}

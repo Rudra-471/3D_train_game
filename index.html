@@ -19,12 +19,16 @@
   <div class="intro-panel">
     <div class="intro-badge"><span class="dot"></span>A 3D route puzzle · 15 lines</div>
     <h1 class="intro-title" aria-label="One-Line Railway"><span class="w">One-Line</span><span class="w accent">Railway</span></h1>
-    <p class="intro-sub">Lay one continuous line of track from START to the STATION. Pick up every coin on the way and never visit a dot twice.</p>
+    <p class="intro-sub" id="introSub">Lay one continuous line of track from START to the STATION. Pick up every coin on the way and never visit a dot twice.</p>
     <ol class="intro-steps">
       <li><span class="ic"><svg viewBox="0 0 24 24"><circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="12" r="2.5"/><path d="M8.5 12h7"/></svg></span><b>Tap dots</b><small>to lay track</small></li>
-      <li><span class="ic coin"><svg viewBox="0 0 24 24"><path d="M12 5.5l2 4.1 4.5.6-3.3 3.1.8 4.5-4-2.1-4 2.1.8-4.5-3.3-3.1 4.5-.6z"/></svg></span><b>Collect</b><small>every coin</small></li>
+      <li><span class="ic coin"><svg viewBox="0 0 24 24"><path d="M12 5.5l2 4.1 4.5.6-3.3 3.1.8 4.5-4-2.1-4 2.1.8-4.5-3.3-3.1 4.5-.6z"/></svg></span><span id="introStep2"><b>Collect</b><small>every coin</small></span></li>
       <li><span class="ic"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M6.5 6.5l11 11"/></svg></span><b>Never</b><small>reuse a dot</small></li>
     </ol>
+    <div class="mode-switch" id="introMode" role="group" aria-label="Game mode">
+      <button data-mode="classic" aria-pressed="true"><b>Classic</b><small>collect every coin</small></button>
+      <button data-mode="target" aria-pressed="false"><b>Coin Target</b><small>hit the exact amount</small></button>
+    </div>
     <div class="intro-actions">
       <button id="btnPlay" class="btn-play"><span class="shine"></span><svg viewBox="0 0 24 24"><path d="M8 5.5v13l10.5-6.5z"/></svg><span id="playLabel">Play</span></button>
       <button id="btnIntroLevels" class="btn-soft">Choose a line</button>
@@ -41,14 +45,20 @@
 <!-- ───────────── In-game HUD ───────────── -->
 <header class="hud-top">
   <div class="title-block glass">
-    <div class="eyebrow"><span class="bar"></span><span>ONE-LINE RAILWAY</span><span class="puzzle-no" id="puzzleNo">PUZZLE 01</span></div>
+    <div class="eyebrow"><span class="bar"></span><span id="modeTag">ONE-LINE RAILWAY</span><span class="puzzle-no" id="puzzleNo">PUZZLE 01</span></div>
     <h1 id="levelName">Apple Orchard Line</h1>
     <p class="goal" id="goal">Go from START to STATION and collect all four coins.</p>
-    <p class="rules">Stay on the rails. Keep one continuous line. Never cross it or visit a dot twice.</p>
+    <p class="rules" id="rules">Stay on the rails. Keep one continuous line. Never cross it or visit a dot twice.</p>
   </div>
   <div class="coin-panel glass" aria-live="polite">
     <div class="coin-label">Coins <b><span id="coinGot">0</span><i>/</i><span id="coinTotal">4</span></b></div>
     <div class="coin-slots" id="coinSlots"></div>
+    <div class="target-panel" id="targetPanel">
+      <div class="tp-row"><span class="tp-label">Target</span><b class="tp-target" id="tTarget">10</b></div>
+      <div class="tp-bar"><div class="tp-fill" id="tFill"></div></div>
+      <div class="tp-stats"><span>Collected <b id="tGot">0</b></span><span><span id="tLeftLabel">Left</span> <b id="tLeft">10</b></span></div>
+      <div class="tp-chips" id="tChips" aria-label="Coins in the wagon"></div>
+    </div>
     <div class="meta-row">
       <div class="difficulty"><span class="bars" id="diffBars"><i></i><i></i><i></i></span><span id="diffText">EASY</span><span class="of" id="diffOf">1 of 5</span></div>
       <div class="timer" title="Time on this level"><svg viewBox="0 0 24 24"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2M10 2h4"/></svg><span id="timer">0:00</span></div>
@@ -122,6 +132,10 @@
     <div class="levels-head">
       <div>
         <h2>Choose a line</h2>
+        <div class="mode-switch small" id="levelsMode" role="group" aria-label="Game mode">
+          <button data-mode="classic" aria-pressed="true"><b>Classic</b></button>
+          <button data-mode="target" aria-pressed="false"><b>Coin Target</b></button>
+        </div>
         <div class="overall"><div class="track"><div class="fill" id="overallFill"></div></div><span id="overallText"></span></div>
       </div>
       <button id="btnCloseLevels" class="close" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
